@@ -1,14 +1,47 @@
 {
   "name": "docsdl",
   "version": "0.1.0",
-  "description": "通用文档站 → Markdown 下载器：镜像 .md 树 + 增量更新 + 快照",
+  "description": "Download any docs site as a mirrored Markdown tree — incremental updates, version snapshots, AI/RAG-friendly. 通用文档站→Markdown 下载器：镜像 .md 树 + 增量更新 + 快照",
   "type": "module",
   "license": "MIT",
+  "author": "Nanako1900",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nanako1900/docsdl.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Nanako1900/docsdl/issues"
+  },
+  "homepage": "https://github.com/Nanako1900/docsdl#readme",
+  "keywords": [
+    "documentation",
+    "markdown",
+    "downloader",
+    "crawler",
+    "llms.txt",
+    "llms-full",
+    "ai",
+    "rag",
+    "docs",
+    "mirror",
+    "incremental",
+    "snapshot",
+    "openapi",
+    "cli"
+  ],
   "engines": {
     "node": ">=20"
   },
   "bin": {
     "docsdl": "./dist/cli.js"
+  },
+  "main": "./dist/run.js",
+  "types": "./dist/run.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/run.d.ts",
+      "import": "./dist/run.js"
+    }
   },
   "files": [
     "dist"
@@ -18,7 +51,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "commander": "^14.0.3",
