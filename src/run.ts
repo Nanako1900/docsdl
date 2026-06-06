@@ -3,7 +3,9 @@ import { discoverUrls, filterByGlobs } from './discoverer.js';
 import { sameHost } from './urls.js';
 import { fetchPages } from './fetcher.js';
 import { probeNativeMd, probeSite } from './prober.js';
+import { fenceBareJsonBlocks } from './convert/fence-json.js';
 import { splitLlmsFull, type LlmsFullPage } from './convert/llms-full.js';
+import { commonDirSegments, trimOpenApiPage } from './convert/openapi-trim.js';
 import {
   buildManifest,
   classifyPage,
@@ -71,12 +73,47 @@ function validateOptions(o: RunOptions): void {
   }
 }
 
+interface LlmsFullData {
+  readonly pages: ReadonlyMap<string, LlmsFullPage>;
+  /** API 参考页按端点裁剪后另存的完整 OpenAPI spec */
+  readonly openApi: { readonly specJson: string; readonly relPath: string } | null;
+}
+
+/** 对拆分出的页面预处理：裸 JSON 围栏 + OpenAPI 按端点裁剪（spec 另存共享文件）。 */
+function preprocessLlmsFullPages(
+  pages: readonly LlmsFullPage[],
+  log: (msg: string) => void,
+): LlmsFullData {
+  const trimmedUrls: string[] = [];
+  const processed = pages.map((page) => {
+    const fenced = fenceBareJsonBlocks(page.markdown);
+    const slug = new URL(page.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
+    const trimmed = slug ? trimOpenApiPage(fenced, slug) : null;
+    if (!trimmed) return { page: { ...page, markdown: fenced }, fullSpecJson: null };
+    trimmedUrls.push(page.url);
+    return { page: { ...page, markdown: trimmed.markdown }, fullSpecJson: trimmed.fullSpecJson };
+  });
+
+  const firstSpec = processed.find((p) => p.fullSpecJson !== null)?.fullSpecJson ?? null;
+  const openApi =
+    firstSpec && trimmedUrls.length > 0
+      ? {
+          specJson: firstSpec,
+          relPath: [...commonDirSegments(trimmedUrls), 'openapi.json'].join('/'),
+        }
+      : null;
+  if (openApi) {
+    log(`API 参考页已按端点裁剪 ${trimmedUrls.length} 页，完整 spec 另存 ${openApi.relPath}`);
+  }
+  return { pages: new Map(processed.map((p) => [p.page.url, p.page])), openApi };
+}
+
 async function loadLlmsFullPages(
   caps: SiteCapabilities,
   strategy: Strategy,
   o: RunOptions,
   log: (msg: string) => void,
-): Promise<ReadonlyMap<string, LlmsFullPage> | undefined> {
+): Promise<LlmsFullData | undefined> {
   const wanted = strategy === 'llms' || (strategy === 'auto' && !caps.nativeMd);
   if (!wanted || !caps.llmsFullTxtUrl) return undefined;
   try {
@@ -93,7 +130,7 @@ async function loadLlmsFullPages(
       log('llms-full.txt 拆分为 0 页（格式不规范），降级逐页抓取');
       return undefined;
     }
-    return new Map(pages.map((p) => [p.url, p]));
+    return preprocessLlmsFullPages(pages, log);
   } catch (error) {
     log(`llms-full.txt 获取异常（${error instanceof Error ? error.message : String(error)}），降级逐页抓取`);
     return undefined;
@@ -137,7 +174,8 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   const caps: SiteCapabilities = { ...baseCaps, nativeMd };
   if (nativeMd) log(`原生 Markdown 可用（${nativeMd === 'suffix' ? 'URL+.md' : 'Accept 协商'}）`);
 
-  const llmsFullPages = await loadLlmsFullPages(caps, strategy, o, log);
+  const llmsFullData = await loadLlmsFullPages(caps, strategy, o, log);
+  const llmsFullPages = llmsFullData?.pages;
   if (llmsFullPages) log(`llms-full.txt 已拆分为 ${llmsFullPages.size} 页`);
 
   // llms-full.txt 作为补充发现源：纳入 sitemap/llms.txt 没列出的页面（如客户端渲染的 API 参考页）
@@ -220,6 +258,10 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   }
 
   for (const removed of removedRecords) await deletePage(o.outDir, removed.path);
+
+  if (llmsFullData?.openApi) {
+    await writePage(o.outDir, llmsFullData.openApi.relPath, llmsFullData.openApi.specJson);
+  }
 
   await writePage(o.outDir, '_index.md', renderIndex(caps.baseUrl, records, nowIso));
   await saveManifest(
