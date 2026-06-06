@@ -215,6 +215,61 @@ describe('e2e: SPA 站', () => {
   });
 });
 
+describe('e2e: VitePress 子路径站（llms-full 兜底客户端渲染页 + 基路径 sitemap + 范围限定）', () => {
+  it('SPA 页从 llms-full 取内容；api-ref 从子路径 sitemap 发现；站外路径被默认范围排除', async () => {
+    let base = '';
+    const spa =
+      '<!doctype html><html><body><div id="root"></div><script src="/app.js"></script></body></html>';
+    const site = await startSite((pathname) => {
+      if (pathname === '/docs/llms.txt') {
+        return {
+          body: '# Docs\n\n- [Umami](/services/umami)', // VitePress 路由路径，无 /docs 前缀
+          headers: { 'content-type': 'text/plain' },
+        };
+      }
+      if (pathname === '/docs/llms-full.txt') {
+        return {
+          body:
+            `# Umami (/docs/services/umami)\n\numami content here\n\n` +
+            `# CreateToken (/docs/api-reference/create-token)\n\ntoken docs here\n`,
+          headers: { 'content-type': 'text/plain' },
+        };
+      }
+      if (pathname === '/docs/sitemap.xml') {
+        return {
+          body:
+            '<?xml version="1.0"?><urlset>' +
+            `<url><loc>${base}/docs/api-reference/create-token</loc></url>` +
+            '</urlset>',
+          headers: { 'content-type': 'application/xml' },
+        };
+      }
+      if (pathname === '/sitemap.xml') {
+        return {
+          body: `<?xml version="1.0"?><urlset><url><loc>${base}/discord</loc></url></urlset>`,
+          headers: { 'content-type': 'application/xml' },
+        };
+      }
+      return { body: spa, headers: { 'content-type': 'text/html' } };
+    });
+    base = site.base;
+    const out = await mkdtemp(path.join(tmpdir(), 'docsdl-e2e-'));
+
+    const r = await runDocsdl({ url: `${base}/docs`, outDir: out });
+    expect(r.summary.failed).toBe(0);
+    expect(r.summary.added).toBe(2);
+
+    const umami = await readFile(path.join(out, 'docs/services/umami.md'), 'utf8');
+    expect(umami).toContain('method: llms-full');
+    expect(umami).toContain('umami content here');
+
+    const token = await readFile(path.join(out, 'docs/api-reference/create-token.md'), 'utf8');
+    expect(token).toContain('token docs here');
+
+    expect(await exists(path.join(out, 'discord.md'))).toBe(false);
+  });
+});
+
 describe('e2e: dry-run', () => {
   it('只报告不写文件', async () => {
     let base = '';

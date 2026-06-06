@@ -74,27 +74,51 @@ function llmsUrlsFromHeaders(headers: Headers | null, origin: string): readonly 
   });
 }
 
+/** 从页面 HTML 的 <link> 标签提取广播的 llms.txt 地址（如 rel="alternate"）。 */
+function llmsUrlsFromHtml(html: string | undefined, origin: string): readonly string[] {
+  if (!html) return [];
+  return [...html.matchAll(/<link\b[^>]*href="([^"]*llms[^"]*)"[^>]*>/gi)].flatMap((m) => {
+    try {
+      return [new URL(m[1], origin).toString()];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export async function probeSite(rootUrl: string, opts: ProbeOptions = {}): Promise<SiteCapabilities> {
   const fetchFn = opts.fetchFn ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const origin = new URL(rootUrl).origin;
+  const u = new URL(rootUrl);
+  const origin = u.origin;
+  // 基路径（如 /docs）：子路径部署的文档站常在自己的路径下提供 llms.txt/sitemap.xml
+  const basePath = u.pathname.replace(/\/+$/, '');
+  const prefix = basePath ? `${origin}${basePath}` : origin;
 
   const rootRes = await fetchText(rootUrl, fetchFn, timeoutMs);
-  const advertised = llmsUrlsFromHeaders(rootRes?.headers ?? null, origin);
+  const advertised = [
+    ...llmsUrlsFromHeaders(rootRes?.headers ?? null, origin),
+    ...llmsUrlsFromHtml(rootRes?.text, origin),
+  ];
+
+  // llms 文件可能很大（llms-full 数十 MB），探测时只取前 4KB 嗅探
+  const partialInit: RequestInit = { headers: { range: 'bytes=0-4095' } };
 
   const llmsCandidates = [
-    ...advertised.filter((u) => !u.includes('llms-full')),
+    ...advertised.filter((c) => !c.includes('llms-full')),
+    `${prefix}/llms.txt`,
     `${origin}/llms.txt`,
     `${origin}/.well-known/llms.txt`,
   ];
   const llmsFullCandidates = [
-    ...advertised.filter((u) => u.includes('llms-full')),
+    ...advertised.filter((c) => c.includes('llms-full')),
+    `${prefix}/llms-full.txt`,
     `${origin}/llms-full.txt`,
   ];
 
   let llmsTxtUrl: string | null = null;
   for (const candidate of [...new Set(llmsCandidates)]) {
-    const res = await fetchText(candidate, fetchFn, timeoutMs);
+    const res = await fetchText(candidate, fetchFn, timeoutMs, partialInit);
     if (res && isMarkdownish(res)) {
       llmsTxtUrl = candidate;
       break;
@@ -103,7 +127,7 @@ export async function probeSite(rootUrl: string, opts: ProbeOptions = {}): Promi
 
   let llmsFullTxtUrl: string | null = null;
   for (const candidate of [...new Set(llmsFullCandidates)]) {
-    const res = await fetchText(candidate, fetchFn, timeoutMs);
+    const res = await fetchText(candidate, fetchFn, timeoutMs, partialInit);
     if (res && isMarkdownish(res)) {
       llmsFullTxtUrl = candidate;
       break;
@@ -116,6 +140,16 @@ export async function probeSite(rootUrl: string, opts: ProbeOptions = {}): Promi
 
   const fromRobots = robotsTxt ? extractSitemapsFromRobots(robotsTxt, origin) : [];
   const sitemapUrls = [...fromRobots];
+  // 基路径自己的 sitemap（如 /docs/sitemap.xml）补充收集——robots 通常只列 origin 级
+  if (basePath) {
+    for (const candidate of [`${prefix}/sitemap.xml`]) {
+      if (sitemapUrls.includes(candidate)) continue;
+      const res = await fetchText(candidate, fetchFn, timeoutMs);
+      if (res && res.ok && /<\s*(urlset|sitemapindex)/i.test(res.text)) {
+        sitemapUrls.push(candidate);
+      }
+    }
+  }
   if (sitemapUrls.length === 0) {
     for (const candidate of [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`]) {
       const res = await fetchText(candidate, fetchFn, timeoutMs);

@@ -1,5 +1,6 @@
 /** 端到端编排：探测 → 发现 → 获取 → 归类 → 快照 → 写入 → 报告。 */
-import { discoverUrls } from './discoverer.js';
+import { discoverUrls, filterByGlobs } from './discoverer.js';
+import { sameHost } from './urls.js';
 import { fetchPages } from './fetcher.js';
 import { probeNativeMd, probeSite } from './prober.js';
 import { splitLlmsFull, type LlmsFullPage } from './convert/llms-full.js';
@@ -87,7 +88,7 @@ async function loadLlmsFullPages(
       log(`llms-full.txt 获取失败（HTTP ${res.status}），降级逐页抓取`);
       return undefined;
     }
-    const pages = splitLlmsFull(await res.text());
+    const pages = splitLlmsFull(await res.text(), caps.llmsFullTxtUrl);
     if (pages.length === 0) {
       log('llms-full.txt 拆分为 0 页（格式不规范），降级逐页抓取');
       return undefined;
@@ -108,8 +109,16 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   log(`探测站点能力: ${o.url}`);
   const baseCaps = await probeSite(o.url, { fetchFn: o.fetchFn, timeoutMs: o.timeoutMs });
 
+  // 给定 URL 带路径前缀（如 /docs）时，默认把发现范围限定在该前缀下，可用 --include 覆盖
+  const rootPath = new URL(o.url).pathname.replace(/\/+$/, '');
+  const effectiveInclude =
+    o.include?.length ? o.include : rootPath ? [rootPath, `${rootPath}/**`] : undefined;
+  if (!o.include?.length && rootPath) {
+    log(`默认限定发现范围: ${rootPath}/**（传 --include 可覆盖）`);
+  }
+
   const urls = await discoverUrls(baseCaps, {
-    include: o.include,
+    include: effectiveInclude,
     exclude: o.exclude,
     maxPages: o.maxPages,
     fetchFn: o.fetchFn,
@@ -131,9 +140,23 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   const llmsFullPages = await loadLlmsFullPages(caps, strategy, o, log);
   if (llmsFullPages) log(`llms-full.txt 已拆分为 ${llmsFullPages.size} 页`);
 
+  // llms-full.txt 作为补充发现源：纳入 sitemap/llms.txt 没列出的页面（如客户端渲染的 API 参考页）
+  const pageUrls = (() => {
+    if (!llmsFullPages) return urls;
+    const known = new Set(urls);
+    const extra = filterByGlobs(
+      [...llmsFullPages.keys()].filter((k) => !known.has(k) && sameHost(k, caps.baseUrl)),
+      effectiveInclude,
+      o.exclude,
+    );
+    if (extra.length === 0) return urls;
+    log(`llms-full.txt 补充发现 ${extra.length} 页`);
+    return [...urls, ...extra].slice(0, o.maxPages ?? 5000);
+  })();
+
   const manifest = o.force ? null : await loadManifest(o.outDir);
 
-  const results = await fetchPages(urls, caps, {
+  const results = await fetchPages(pageUrls, caps, {
     concurrency: o.concurrency,
     delayMs: o.delayMs,
     timeoutMs: o.timeoutMs,
@@ -147,12 +170,12 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   });
 
   // 集中分配路径：目录页 → <dir>/index.md，碰撞 → 哈希后缀，避免静默覆盖
-  const relPaths = assignRelPaths(urls);
+  const relPaths = assignRelPaths(pageUrls);
   const outcomes = results.map((page) =>
     classifyPage(manifest, page, relPaths.get(page.url) ?? urlToRelPath(page.url), nowIso),
   );
 
-  const discovered = new Set(urls);
+  const discovered = new Set(pageUrls);
   const removedRecords = manifest
     ? Object.values(manifest.pages).filter((p) => !discovered.has(p.url))
     : [];
@@ -162,7 +185,7 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
     .filter((oc) => oc.kind === 'failed')
     .map((oc) => ({ url: oc.url, reason: oc.reason ?? 'unknown', at: nowIso }));
   const spaCount = failures.filter((f) => f.reason.startsWith('spa-or-empty')).length;
-  const spaSuspect = spaCount / urls.length > 0.5;
+  const spaSuspect = spaCount / pageUrls.length > 0.5;
 
   if (o.dryRun) return { summary, failures, spaSuspect };
 

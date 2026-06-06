@@ -33,6 +33,15 @@ describe('parseLlmsTxtLinks', () => {
 `;
     expect(parseLlmsTxtLinks(text, ORIGIN)).toEqual(['https://x.com/docs/a']);
   });
+
+  it('子路径 llms.txt：未带基路径前缀的绝对链接自动补全（VitePress 路由路径）', () => {
+    const text = '- [Intro](/get-started/introduction)\n- [Abs](/docs/other)\n- [Root](/)';
+    expect(parseLlmsTxtLinks(text, 'https://x.com/docs/llms.txt')).toEqual([
+      'https://x.com/docs/get-started/introduction',
+      'https://x.com/docs/other',
+      'https://x.com/docs',
+    ]);
+  });
 });
 
 describe('parseSitemap', () => {

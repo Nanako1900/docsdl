@@ -38,11 +38,26 @@ async function fetchBody(
   }
 }
 
-/** 从 llms.txt（markdown 链接清单）提取同域页面 URL。 */
-export function parseLlmsTxtLinks(text: string, baseUrl: string): readonly string[] {
+/**
+ * 从 llms.txt（markdown 链接清单）提取同域页面 URL。
+ * @param llmsTxtUrl llms.txt 自身 URL。子路径部署（如 /docs/llms.txt）的清单常用
+ *   站点内路由路径（/get-started/x 实际是 /docs/get-started/x），对未带基路径前缀的
+ *   绝对路径链接自动补全前缀。
+ */
+export function parseLlmsTxtLinks(text: string, llmsTxtUrl: string): readonly string[] {
+  const base = new URL(llmsTxtUrl);
+  const docBase = base.pathname.replace(/\/[^/]*$/, '').replace(/\/+$/, ''); // '/docs' 或 ''
   const urls = [...text.matchAll(/\]\(([^()\s]+)\)/g)].flatMap((m) => {
-    const normalized = normalizeUrl(m[1], baseUrl);
-    return normalized && sameHost(normalized, baseUrl) && !looksLikeAssetUrl(normalized)
+    const href = m[1];
+    const needsPrefix =
+      docBase !== '' &&
+      href.startsWith('/') &&
+      href !== docBase &&
+      !href.startsWith(`${docBase}/`);
+    const normalized = needsPrefix
+      ? normalizeUrl(`${base.origin}${docBase}${href}`)
+      : normalizeUrl(href, llmsTxtUrl);
+    return normalized && sameHost(normalized, llmsTxtUrl) && !looksLikeAssetUrl(normalized)
       ? [normalized]
       : [];
   });
@@ -147,7 +162,7 @@ export async function discoverUrls(
 
   if (caps.llmsTxtUrl) {
     const text = await fetchBody(caps.llmsTxtUrl, fetchFn, timeoutMs, log);
-    if (text) for (const u of parseLlmsTxtLinks(text, caps.baseUrl)) collected.add(u);
+    if (text) for (const u of parseLlmsTxtLinks(text, caps.llmsTxtUrl)) collected.add(u);
   }
 
   const queue = [...caps.sitemapUrls];

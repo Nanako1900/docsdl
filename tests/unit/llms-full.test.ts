@@ -52,4 +52,24 @@ describe('splitLlmsFull', () => {
     expect(pages[0].title).toBe('Page');
     expect(pages[0].url).toBe('https://x.com/p');
   });
+
+  it('VitePress 形式：H1 括号内的站点绝对路径作为页边界', () => {
+    const text =
+      '# Authorization (/docs/api-reference/authorization)\n\ncontent A\n\n# Another (/docs/b)\n\ncontent B\n';
+    const pages = splitLlmsFull(text, 'https://coolify.io/docs/llms-full.txt');
+    expect(pages).toHaveLength(2);
+    expect(pages[0].url).toBe('https://coolify.io/docs/api-reference/authorization');
+    expect(pages[0].title).toBe('Authorization');
+    expect(pages[0].markdown).toContain('# Authorization');
+    expect(pages[0].markdown).not.toContain('(/docs/');
+    expect(pages[0].markdown).toContain('content A');
+    expect(pages[1].url).toBe('https://coolify.io/docs/b');
+  });
+
+  it('VitePress 形式：标题自身含括号时仍取末尾路径', () => {
+    const pages = splitLlmsFull('# Using (advanced) mode (/docs/adv)\n\nbody\n', 'https://x.com/docs/llms-full.txt');
+    expect(pages).toHaveLength(1);
+    expect(pages[0].title).toBe('Using (advanced) mode');
+    expect(pages[0].url).toBe('https://x.com/docs/adv');
+  });
 });

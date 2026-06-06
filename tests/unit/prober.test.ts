@@ -60,6 +60,28 @@ describe('probeSite', () => {
     expect(caps.sitemapUrls).toEqual([`${ORIGIN}/sitemap.xml`]);
   });
 
+  it('子路径部署：基路径下的 llms.txt / llms-full.txt / sitemap.xml 被发现', async () => {
+    const fetchFn = stubFetch({
+      'https://x.com/docs': { body: HTML_PAGE, headers: { 'content-type': 'text/html' } },
+      'https://x.com/docs/llms.txt': {
+        body: '- [A](/a)',
+        headers: { 'content-type': 'text/plain' },
+      },
+      'https://x.com/docs/llms-full.txt': {
+        body: '# A (/docs/a)\n\ncontent',
+        headers: { 'content-type': 'text/plain' },
+      },
+      'https://x.com/docs/sitemap.xml': {
+        body: '<urlset><url><loc>https://x.com/docs/a</loc></url></urlset>',
+        headers: { 'content-type': 'application/xml' },
+      },
+    });
+    const caps = await probeSite('https://x.com/docs', { fetchFn });
+    expect(caps.llmsTxtUrl).toBe('https://x.com/docs/llms.txt');
+    expect(caps.llmsFullTxtUrl).toBe('https://x.com/docs/llms-full.txt');
+    expect(caps.sitemapUrls).toContain('https://x.com/docs/sitemap.xml');
+  });
+
   it('什么都没有的站', async () => {
     const fetchFn = stubFetch({
       [`${ORIGIN}/`]: { body: HTML_PAGE, headers: { 'content-type': 'text/html' } },
