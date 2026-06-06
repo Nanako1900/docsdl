@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { splitLlmsFull } from '../../src/convert/llms-full.js';
+
+const SAMPLE = `# Getting Started
+Source: https://x.com/docs/getting-started
+
+Welcome to the docs.
+
+## Install
+
+\`\`\`bash
+npm i thing
+\`\`\`
+
+# API Reference
+Source: https://x.com/docs/api/
+
+All the endpoints.
+`;
+
+describe('splitLlmsFull', () => {
+  it('按 H1+Source 边界拆分为单页', () => {
+    const pages = splitLlmsFull(SAMPLE);
+    expect(pages).toHaveLength(2);
+    expect(pages[0].title).toBe('Getting Started');
+    expect(pages[0].url).toBe('https://x.com/docs/getting-started');
+    expect(pages[0].markdown).toContain('# Getting Started');
+    expect(pages[0].markdown).toContain('npm i thing');
+    expect(pages[0].markdown).not.toContain('Source:');
+    expect(pages[0].markdown).not.toContain('API Reference');
+  });
+
+  it('Source URL 做规范化（去尾斜杠）', () => {
+    const pages = splitLlmsFull(SAMPLE);
+    expect(pages[1].url).toBe('https://x.com/docs/api');
+  });
+
+  it('内容中的普通 H1（无 Source）不视为页边界', () => {
+    const text = `# Page\nSource: https://x.com/p\n\nintro\n\n# Just a heading\n\nmore content\n`;
+    const pages = splitLlmsFull(text);
+    expect(pages).toHaveLength(1);
+    expect(pages[0].markdown).toContain('# Just a heading');
+  });
+
+  it('无 Source 标记的文件返回空数组（降级信号）', () => {
+    expect(splitLlmsFull('# Title\n\njust content\n')).toEqual([]);
+  });
+});

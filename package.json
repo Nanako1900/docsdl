@@ -1,0 +1,41 @@
+{
+  "name": "docsdl",
+  "version": "0.1.0",
+  "description": "通用文档站 → Markdown 下载器：镜像 .md 树 + 增量更新 + 快照",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "docsdl": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "commander": "^14.0.3",
+    "fast-xml-parser": "^5.8.0",
+    "linkedom": "^0.18.12",
+    "p-queue": "^9.3.0",
+    "picomatch": "^4.0.4",
+    "robots-parser": "^3.0.1",
+    "turndown": "^7.2.4",
+    "turndown-plugin-gfm": "^1.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.2",
+    "@types/picomatch": "^4.0.3",
+    "@types/turndown": "^5.0.6",
+    "@vitest/coverage-v8": "^4.1.8",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.8"
+  }
+}

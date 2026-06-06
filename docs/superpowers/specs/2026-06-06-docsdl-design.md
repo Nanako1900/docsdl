@@ -71,7 +71,7 @@ docsdl <url> → ① Prober → ② Discoverer → ③ Fetcher → ④ Writer
 - `p-queue` 控制并发（默认 4）+ 可选请求间隔（`--delay`，默认 0——低并发本身即是限速）；429/5xx 指数退避重试（尊重 `Retry-After`），默认重试 3 次
 - 按 Prober 结果为每页选择获取方法（native-md / llms-full / html）
 - 增量：携带 `If-None-Match`（ETag）/ `If-Modified-Since`，304 直接跳过
-- HTML 路径：`defuddle`（@kepano，Obsidian Web Clipper 引擎）提取正文与元数据 → 转 Markdown（defuddle 自带 MD 输出；不足时 turndown 兜底）
+- HTML 路径：内置启发式提取器（main/article/role=main 等选择器命中主内容，剥离 nav/aside/footer/script 噪音，linkedom 提供轻量 DOM）→ `turndown`+GFM 插件转 Markdown。（`defuddle` 提取器留作 v2 增强）
 - SPA 检测：提取后正文长度低于阈值（200 字符）→ 标记该页失败并提示
 
 ### ④ Writer（写入器）
@@ -133,7 +133,7 @@ docsdl <url> [选项]
 - **单页失败不中断全局**：收集到失败列表，结束时汇总报告（URL + 原因），写入 `manifest.json` 的 `failures` 字段供下次重试
 - **网络层**：超时、DNS 失败、连接重置 → 重试 3 次（指数退避 1s/2s/4s）；429/503 尊重 `Retry-After`
 - **robots.txt 不允许** → 跳过该路径并在报告中注明（不绕过）
-- **SPA/空正文** → 该页标记失败，提示"该站疑似纯前端渲染，v1 不支持，请等待后续版本或换用带渲染的工具"；若 >50% 页面如此，提前中止并给出站级提示
+- **SPA/空正文** → 该页标记失败，提示"该站疑似纯前端渲染，v1 不支持"；若 >50% 页面如此，运行结束时在报告中给出醒目的站级提示
 - **llms-full.txt 拆分失败**（格式不规范）→ 自动降级到逐页获取
 - **输入校验**：URL 格式、输出目录可写性、glob 语法在启动时验证，快速失败并给出清晰错误
 
@@ -143,8 +143,8 @@ docsdl <url> [选项]
 - 依赖（全部 MIT/Apache，无浏览器、无原生模块）：
   - `commander` — CLI 解析
   - `p-queue` — 并发控制
-  - `defuddle` + `linkedom`（轻量 DOM）— 正文提取与转换
-  - `turndown` — HTML→MD 兜底转换器
+  - `linkedom` — 轻量 DOM（内置启发式正文提取器使用）
+  - `turndown` + `turndown-plugin-gfm` — HTML→MD 转换（表格/删除线等 GFM 支持）
   - `fast-xml-parser` — sitemap 解析
   - `robots-parser` — robots.txt
   - `picomatch` — glob 匹配
