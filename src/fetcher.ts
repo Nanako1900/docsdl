@@ -1,6 +1,7 @@
 /** 获取调度：并发队列、重试退避、条件请求、按能力选择获取方法。 */
 import PQueue from 'p-queue';
 import { extractContent } from './convert/extract.js';
+import { fenceBareJsonBlocks } from './convert/fence-json.js';
 import { htmlToMarkdown, normalizeMarkdown } from './convert/markdown.js';
 import type { LlmsFullPage } from './convert/llms-full.js';
 import { looksLikeHtml, mdSuffixUrl } from './prober.js';
@@ -163,7 +164,7 @@ async function fetchOne(
     return {
       url,
       status: 'fetched',
-      markdown: normalizeMarkdown(page.markdown),
+      markdown: normalizeMarkdown(fenceBareJsonBlocks(page.markdown)),
       title: page.title,
       method,
       etag: null,
