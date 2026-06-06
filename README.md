@@ -95,3 +95,13 @@ const { summary, failures } = await runDocsdl({
 ## License
 
 MIT © Nanako1900
+
+## Claude Code Skill
+
+仓库内置 `skills/docsdl/SKILL.md`——让 Claude Code 学会自然语言驱动 docsdl（"把 X 文档拓下来"、本地文档问答、增量维护惯例）。安装到任意机器：
+
+```bash
+mkdir -p ~/.claude/skills/docsdl
+curl -fsSL https://raw.githubusercontent.com/Nanako1900/docsdl/main/skills/docsdl/SKILL.md \
+  -o ~/.claude/skills/docsdl/SKILL.md
+```
