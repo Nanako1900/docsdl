@@ -27,6 +27,8 @@ npx docsdl <文档站URL> -o <输出目录>
 
 输出结构：`_index.md`（目录入口）、`manifest.json`（增量状态）、镜像 `.md` 树、`.snapshots/<时间戳>/`（旧版留档）。
 
+URL 发现源（优先级）：`llms.txt` 清单 > `sitemap.xml`（含子路径站自己的，如 `/docs/sitemap.xml`）> 同域链接爬取兜底。
+
 ## 关键惯例（违反会出问题）
 
 - **不要删除输出目录或 manifest.json** —— 会丢失增量状态和快照历史，重跑只能全量
@@ -45,6 +47,27 @@ npx docsdl <文档站URL> -o <输出目录>
 ## 维护多个文档库
 
 对 `~/docs-library/` 下每个含 `manifest.json` 的目录，读取其中 `site` 字段后重跑 `npx docsdl <site> -o <目录>` 即可批量更新。
+
+## 诊断：缺页 / 失败
+
+入口：`npx docsdl <url> -o <dir> --dry-run -v`（不写文件，看发现数量与每页探测/降级日志）。失败明细在 `manifest.json` 顶层的 `failures` 数组（`pages` 里只有成功页，没有 status 字段）。
+
+**某页面完全没出现（不在成功也不在失败列表）= 发现源没列出它**：
+
+1. 用 curl 查各发现源是否含该 URL——子路径站要查**基路径下**的端点：
+   `curl -s <origin>/docs/sitemap.xml | grep <页面slug>`，同理查 `<origin>/sitemap.xml`、`/docs/llms.txt`、`/docs/llms-full.txt`
+2. 各源都没有 → 站点索引不完整（上游问题）。若该页 curl 可达，可用它所在子树作为起点**另建一个库**：`npx docsdl <子树URL> -o <新目录>`
+3. ⚠️ `--include` 是**过滤器不是发现器**——发现源里没有的页面，加 include 救不了
+4. ⚠️ 不要把不同起点 URL 指向**同一输出目录**——范围变窄会把范围外旧页判为 removed 删掉
+
+**失败页按 reason 分类处理**：
+
+| reason | 含义与处置 |
+|---|---|
+| `spa-or-empty` 少量 | 个别页是客户端渲染（交互 demo 等），可忽略 |
+| `spa-or-empty` 大量 | 查站点 `/llms-full.txt` 与 `<基路径>/llms-full.txt`：存在则 docsdl 已自动兜底，仍失败说明该文件里也没有这些页（上游缺失） |
+| `HTTP 429/5xx` | 降 `--concurrency`、加 `--delay` 后重跑（增量会自动只补失败页） |
+| `robots.txt 不允许` | 尊重站点意愿，不要绕过 |
 
 ## 常见错误
 
