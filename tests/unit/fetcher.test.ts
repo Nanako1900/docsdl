@@ -165,6 +165,19 @@ describe('fetchPages', () => {
     expect(missing.status).toBe('failed');
   });
 
+  it('strategy=llms 时缺页降级 html 转换而非硬失败', async () => {
+    const fetchFn = stubFetch({
+      [`${ORIGIN}/docs/extra`]: { body: HTML_PAGE, headers: { 'content-type': 'text/html' } },
+    });
+    const [page] = await fetchPages([`${ORIGIN}/docs/extra`], caps(), {
+      fetchFn,
+      strategy: 'llms',
+      llmsFullPages: new Map(),
+    });
+    expect(page.status).toBe('fetched');
+    expect(page.method).toBe('html-converted');
+  });
+
   it('.md 端点兜底返回 HTML 时降级 html 转换', async () => {
     const fetchFn = stubFetch({
       [`${ORIGIN}/docs/a.md`]: { body: SPA_PAGE, headers: { 'content-type': 'text/html' } },

@@ -13,7 +13,7 @@ import {
 import { snapshotFiles } from './state/snapshot.js';
 import { composeDocument } from './writer/frontmatter.js';
 import { renderIndex } from './writer/index-file.js';
-import { deletePage, urlToRelPath, writePage } from './writer/layout.js';
+import { assignRelPaths, deletePage, urlToRelPath, writePage } from './writer/layout.js';
 import { rewriteLinks } from './writer/links.js';
 import type {
   FailureRecord,
@@ -74,6 +74,7 @@ async function loadLlmsFullPages(
   caps: SiteCapabilities,
   strategy: Strategy,
   o: RunOptions,
+  log: (msg: string) => void,
 ): Promise<ReadonlyMap<string, LlmsFullPage> | undefined> {
   const wanted = strategy === 'llms' || (strategy === 'auto' && !caps.nativeMd);
   if (!wanted || !caps.llmsFullTxtUrl) return undefined;
@@ -82,11 +83,18 @@ async function loadLlmsFullPages(
     const res = await fetchFn(caps.llmsFullTxtUrl, {
       signal: AbortSignal.timeout(o.timeoutMs ?? 30_000),
     });
-    if (!res.ok) return undefined;
+    if (!res.ok) {
+      log(`llms-full.txt 获取失败（HTTP ${res.status}），降级逐页抓取`);
+      return undefined;
+    }
     const pages = splitLlmsFull(await res.text());
-    if (pages.length === 0) return undefined; // 格式不规范，降级逐页抓取
+    if (pages.length === 0) {
+      log('llms-full.txt 拆分为 0 页（格式不规范），降级逐页抓取');
+      return undefined;
+    }
     return new Map(pages.map((p) => [p.url, p]));
-  } catch {
+  } catch (error) {
+    log(`llms-full.txt 获取异常（${error instanceof Error ? error.message : String(error)}），降级逐页抓取`);
     return undefined;
   }
 }
@@ -106,6 +114,7 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
     maxPages: o.maxPages,
     fetchFn: o.fetchFn,
     timeoutMs: o.timeoutMs,
+    log,
   });
   if (urls.length === 0) {
     throw new Error('未发现任何文档页面（llms.txt / sitemap / 链接爬取均为空）');
@@ -119,7 +128,7 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
   const caps: SiteCapabilities = { ...baseCaps, nativeMd };
   if (nativeMd) log(`原生 Markdown 可用（${nativeMd === 'suffix' ? 'URL+.md' : 'Accept 协商'}）`);
 
-  const llmsFullPages = await loadLlmsFullPages(caps, strategy, o);
+  const llmsFullPages = await loadLlmsFullPages(caps, strategy, o, log);
   if (llmsFullPages) log(`llms-full.txt 已拆分为 ${llmsFullPages.size} 页`);
 
   const manifest = o.force ? null : await loadManifest(o.outDir);
@@ -137,8 +146,10 @@ export async function runDocsdl(o: RunOptions): Promise<RunResult> {
     onProgress: (done, total, url) => log(`[${done}/${total}] ${url}`),
   });
 
+  // 集中分配路径：目录页 → <dir>/index.md，碰撞 → 哈希后缀，避免静默覆盖
+  const relPaths = assignRelPaths(urls);
   const outcomes = results.map((page) =>
-    classifyPage(manifest, page, urlToRelPath(page.url), nowIso),
+    classifyPage(manifest, page, relPaths.get(page.url) ?? urlToRelPath(page.url), nowIso),
   );
 
   const discovered = new Set(urls);

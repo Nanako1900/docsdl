@@ -123,6 +123,31 @@ describe('discoverUrls', () => {
     expect([...urls].sort()).toEqual(['https://x.com/', 'https://x.com/docs/a']);
   });
 
+  it('爬取兜底阶段尊重 robots.txt（不抓取被禁路径，但仍列出供报告）', async () => {
+    let fetchedPrivate = false;
+    const fetchFn = stubFetch({
+      [`${ORIGIN}/`]: {
+        body:
+          '<html><body><a href="/docs/a">A</a><a href="/private/x">P</a></body></html>',
+        headers: { 'content-type': 'text/html' },
+      },
+      [`${ORIGIN}/docs/a`]: {
+        body: '<html><body>a</body></html>',
+        headers: { 'content-type': 'text/html' },
+      },
+      [`${ORIGIN}/private/x`]: () => {
+        fetchedPrivate = true;
+        return { body: '<html><body>p</body></html>', headers: { 'content-type': 'text/html' } };
+      },
+    });
+    const urls = await discoverUrls(
+      caps({ robotsTxt: 'User-agent: *\nDisallow: /private/' }),
+      { fetchFn },
+    );
+    expect(fetchedPrivate).toBe(false);
+    expect(urls).toContain(`${ORIGIN}/private/x`);
+  });
+
   it('maxPages 截断', async () => {
     const fetchFn = stubFetch({
       [`${ORIGIN}/sitemap.xml`]: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { urlToRelPath } from '../../src/writer/layout.js';
+import { assignRelPaths, urlToRelPath } from '../../src/writer/layout.js';
 
 describe('urlToRelPath', () => {
   it('根路径 → index.md', () => {
@@ -39,5 +39,33 @@ describe('urlToRelPath', () => {
     const rel = urlToRelPath('https://x.com/a%2f..%2fb');
     expect(rel).not.toContain('..');
     expect(rel).toBe('a/_/b.md');
+  });
+});
+
+describe('assignRelPaths', () => {
+  it('目录页（有子页面）写为 <dir>/index.md', () => {
+    const m = assignRelPaths(['https://x.com/guide', 'https://x.com/guide/setup']);
+    expect(m.get('https://x.com/guide')).toBe('guide/index.md');
+    expect(m.get('https://x.com/guide/setup')).toBe('guide/setup.md');
+  });
+
+  it('路径碰撞用哈希后缀消歧，不静默覆盖', () => {
+    const m = assignRelPaths(['https://x.com/a/b', 'https://x.com/a/b.html']);
+    const paths = [...m.values()];
+    expect(new Set(paths).size).toBe(2);
+    expect(paths).toContain('a/b.md');
+    expect(paths.find((p) => p !== 'a/b.md')).toMatch(/^a\/b-[0-9a-f]{8}\.md$/);
+  });
+
+  it('分配结果与输入顺序无关（确定性）', () => {
+    const a = assignRelPaths(['https://x.com/a/b.html', 'https://x.com/a/b']);
+    const b = assignRelPaths(['https://x.com/a/b', 'https://x.com/a/b.html']);
+    expect(a.get('https://x.com/a/b')).toBe(b.get('https://x.com/a/b'));
+    expect(a.get('https://x.com/a/b.html')).toBe(b.get('https://x.com/a/b.html'));
+  });
+
+  it('根路径 → index.md', () => {
+    const m = assignRelPaths(['https://x.com/', 'https://x.com/docs/a']);
+    expect(m.get('https://x.com/')).toBe('index.md');
   });
 });

@@ -1,10 +1,10 @@
 /** 获取调度：并发队列、重试退避、条件请求、按能力选择获取方法。 */
 import PQueue from 'p-queue';
-import robotsParserImport from 'robots-parser';
 import { extractContent } from './convert/extract.js';
 import { htmlToMarkdown, normalizeMarkdown } from './convert/markdown.js';
 import type { LlmsFullPage } from './convert/llms-full.js';
 import { looksLikeHtml, mdSuffixUrl } from './prober.js';
+import { createRobotsChecker, isUrlAllowed } from './robots.js';
 import type {
   FetchLike,
   FetchMethod,
@@ -41,16 +41,6 @@ interface ResolvedOptions {
   readonly userAgent: string;
 }
 
-const ROBOTS_UA = 'docsdl';
-
-interface RobotsChecker {
-  isAllowed(url: string, ua?: string): boolean | undefined;
-}
-type RobotsParserFn = (url: string, robotsTxt: string) => RobotsChecker;
-// robots-parser 是 CJS 包，NodeNext 下类型解析为命名空间，这里解包为可调用函数
-const robotsParser: RobotsParserFn =
-  ((robotsParserImport as unknown as { default?: RobotsParserFn }).default ??
-    (robotsParserImport as unknown as RobotsParserFn));
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function resolveOptions(opts: FetcherOptions): ResolvedOptions {
@@ -106,7 +96,8 @@ function resolveMethod(
     case 'native':
       return 'native-md';
     case 'llms':
-      return 'llms-full';
+      // 缺页降级 html 转换而非硬失败（优雅降级）
+      return o.llmsFullPages?.has(url) ? 'llms-full' : 'html-converted';
     case 'html':
       return 'html-converted';
     default:
@@ -158,8 +149,8 @@ async function fetchOne(
   o: ResolvedOptions,
 ): Promise<FetchedPage> {
   if (caps.robotsTxt) {
-    const robots = robotsParser(`${caps.baseUrl}/robots.txt`, caps.robotsTxt);
-    if (robots.isAllowed(url, ROBOTS_UA) === false) {
+    const robots = createRobotsChecker(caps.baseUrl, caps.robotsTxt);
+    if (!isUrlAllowed(robots, url)) {
       return failedPage(url, 'robots.txt 不允许抓取');
     }
   }
@@ -206,14 +197,16 @@ async function fetchOne(
   }
 
   if (res.status === 304) {
+    // 未发条件请求却收到 304：服务器行为异常，明确报错而非误判为"未变化"
+    if (!prior) return failedPage(url, 'HTTP 304（服务器在无条件请求时返回 304）');
     return {
       url,
       status: 'not-modified',
       markdown: null,
       title: null,
       method,
-      etag: prior?.etag ?? null,
-      lastModified: prior?.lastModified ?? null,
+      etag: prior.etag,
+      lastModified: prior.lastModified,
       reason: null,
     };
   }

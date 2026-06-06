@@ -45,4 +45,11 @@ describe('splitLlmsFull', () => {
   it('无 Source 标记的文件返回空数组（降级信号）', () => {
     expect(splitLlmsFull('# Title\n\njust content\n')).toEqual([]);
   });
+
+  it('支持 URL: 变体与多空格 H1', () => {
+    const pages = splitLlmsFull('#  Page\nURL: https://x.com/p\n\ncontent\n');
+    expect(pages).toHaveLength(1);
+    expect(pages[0].title).toBe('Page');
+    expect(pages[0].url).toBe('https://x.com/p');
+  });
 });

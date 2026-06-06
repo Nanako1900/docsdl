@@ -2,6 +2,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import picomatch from 'picomatch';
 import { parseHTML } from 'linkedom';
+import { createRobotsChecker, isUrlAllowed, type RobotsChecker } from './robots.js';
 import { looksLikeAssetUrl, normalizeUrl, sameHost } from './urls.js';
 import type { FetchLike, SiteCapabilities } from './types.js';
 
@@ -11,18 +12,28 @@ export interface DiscoverOptions {
   readonly maxPages?: number;
   readonly fetchFn?: FetchLike;
   readonly timeoutMs?: number;
+  readonly log?: (msg: string) => void;
 }
 
 const DEFAULT_MAX_PAGES = 5000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const SITEMAP_MAX_DEPTH = 3;
 
-async function fetchBody(url: string, fetchFn: FetchLike, timeoutMs: number): Promise<string | null> {
+async function fetchBody(
+  url: string,
+  fetchFn: FetchLike,
+  timeoutMs: number,
+  log?: (msg: string) => void,
+): Promise<string | null> {
   try {
     const res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      log?.(`发现阶段抓取失败 ${url}: HTTP ${res.status}`);
+      return null;
+    }
     return await res.text();
-  } catch {
+  } catch (error) {
+    log?.(`发现阶段抓取失败 ${url}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -88,6 +99,8 @@ async function crawlSite(
   fetchFn: FetchLike,
   timeoutMs: number,
   maxPages: number,
+  robots: RobotsChecker | null,
+  log?: (msg: string) => void,
 ): Promise<readonly string[]> {
   const root = normalizeUrl(baseUrl);
   if (!root) return [];
@@ -96,7 +109,12 @@ async function crawlSite(
   const found: string[] = [];
   while (queue.length > 0 && found.length < maxPages) {
     const current = queue.shift()!;
-    const body = await fetchBody(current, fetchFn, timeoutMs);
+    // robots.txt 禁止的路径：不发请求、不跟链接；仍列出以便 fetcher 标记并在报告中可见
+    if (!isUrlAllowed(robots, current)) {
+      found.push(current);
+      continue;
+    }
+    const body = await fetchBody(current, fetchFn, timeoutMs, log);
     if (body == null) continue;
     found.push(current);
     const { document } = parseHTML(body);
@@ -123,10 +141,12 @@ export async function discoverUrls(
   const fetchFn = opts.fetchFn ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
+  const log = opts.log;
+  const robots = caps.robotsTxt ? createRobotsChecker(caps.baseUrl, caps.robotsTxt) : null;
   const collected = new Set<string>();
 
   if (caps.llmsTxtUrl) {
-    const text = await fetchBody(caps.llmsTxtUrl, fetchFn, timeoutMs);
+    const text = await fetchBody(caps.llmsTxtUrl, fetchFn, timeoutMs, log);
     if (text) for (const u of parseLlmsTxtLinks(text, caps.baseUrl)) collected.add(u);
   }
 
@@ -134,7 +154,7 @@ export async function discoverUrls(
   for (let depth = 0; depth <= SITEMAP_MAX_DEPTH && queue.length > 0; depth++) {
     const batch = queue.splice(0, queue.length);
     for (const sitemapUrl of batch) {
-      const xml = await fetchBody(sitemapUrl, fetchFn, timeoutMs);
+      const xml = await fetchBody(sitemapUrl, fetchFn, timeoutMs, log);
       if (!xml) continue;
       const { pageUrls, childSitemaps } = parseSitemap(xml);
       for (const raw of pageUrls) {
@@ -148,7 +168,8 @@ export async function discoverUrls(
   }
 
   if (collected.size === 0) {
-    for (const u of await crawlSite(caps.baseUrl, fetchFn, timeoutMs, maxPages)) collected.add(u);
+    const crawled = await crawlSite(caps.baseUrl, fetchFn, timeoutMs, maxPages, robots, log);
+    for (const u of crawled) collected.add(u);
   }
 
   return filterByGlobs([...collected], opts.include, opts.exclude).slice(0, maxPages);

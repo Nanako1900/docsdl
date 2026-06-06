@@ -14,8 +14,8 @@ interface PageStart {
   readonly sourceLine: number;
 }
 
-const H1_RE = /^# (.+)$/;
-const SOURCE_RE = /^Source:\s*(\S+)/i;
+const H1_RE = /^#[ \t]+(.+)$/;
+const SOURCE_RE = /^(?:Source|URL):\s*(\S+)/i;
 
 function findStarts(lines: readonly string[]): readonly PageStart[] {
   const starts: PageStart[] = [];
