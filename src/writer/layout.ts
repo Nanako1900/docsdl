@@ -7,6 +7,8 @@ const INVALID_FS_CHARS = '<>:"|?*\\';
 const CONTROL_CHAR_MAX = 31;
 
 function sanitizeSegment(segment: string): string {
+  // 防路径穿越：%2e%2e%2f 等编码形式解码后可能出现 '..' 段
+  if (segment === '..' || segment === '.') return '_';
   return [...segment]
     .map((ch) => (ch.charCodeAt(0) <= CONTROL_CHAR_MAX || INVALID_FS_CHARS.includes(ch) ? '_' : ch))
     .join('');
@@ -18,6 +20,7 @@ function sanitizeSegment(segment: string): string {
  */
 export function urlToRelPath(url: string): string {
   const u = new URL(url);
+  // 先按解码后的 '/' 重新分段（%2f 解码会引入新分隔符），再逐段消毒
   const pathname = decodeURIComponent(u.pathname).replace(/\/+$/, '');
   const segments = pathname.split('/').filter(Boolean).map(sanitizeSegment);
   if (segments.length === 0) return 'index.md';
